@@ -34,6 +34,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default ("tools platform-tools") now fails: the runner's sdkmanager no
+          # longer offers the long-deprecated "tools" package.
+          packages: platform-tools
 
       - name: Install Android SDK 37 (matching local cmdline-tools build)
         run: |

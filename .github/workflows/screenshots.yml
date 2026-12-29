@@ -96,6 +96,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default ("tools platform-tools") now fails: the runner's sdkmanager no
+          # longer offers the long-deprecated "tools" package.
+          packages: platform-tools
 
       # Pin the AVD location so avdmanager (which creates it) and the emulator (which reads it)
       # agree. Without this they can disagree — avdmanager writing under the newer ANDROID_USER_HOME
