@@ -80,6 +80,7 @@ import com.slskdandroid.core.designsystem.component.peerTransformKey
 import com.slskdandroid.core.designsystem.component.resultGroupColors
 import com.slskdandroid.core.designsystem.component.resultGroupRowPadding
 import com.slskdandroid.core.designsystem.component.resultGroupShapes
+import com.slskdandroid.core.designsystem.component.transferStatusOf
 import com.slskdandroid.core.designsystem.testing.SlskdTestTags
 import com.slskdandroid.core.model.Upload
 import com.slskdandroid.core.model.UploadState
