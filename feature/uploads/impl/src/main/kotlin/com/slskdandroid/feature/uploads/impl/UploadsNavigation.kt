@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.uploads.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.slskdandroid.feature.uploads.api.UPLOADS_ROUTE
@@ -12,11 +13,13 @@ fun NavGraphBuilder.uploadsScreen(
     onSettings: () -> Unit,
 ) {
     composable(route = UPLOADS_ROUTE) {
-        UploadsRoute(
-            onBrowseUser = onBrowseUser,
-            onUserInfo = onUserInfo,
-            onChatUser = onChatUser,
-            onSettings = onSettings,
-        )
+        ProvideNavAnimatedVisibilityScope(this) {
+            UploadsRoute(
+                onBrowseUser = onBrowseUser,
+                onUserInfo = onUserInfo,
+                onChatUser = onChatUser,
+                onSettings = onSettings,
+            )
+        }
     }
 }

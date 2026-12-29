@@ -2,7 +2,6 @@ package com.slskdandroid.feature.users.impl
 
 import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +60,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.slskdandroid.core.designsystem.component.PredictiveBackAnimatedContent
 import com.slskdandroid.core.designsystem.component.SettingsActionButton
+import com.slskdandroid.core.designsystem.component.containerTransform
+import com.slskdandroid.core.designsystem.component.peerTransformKey
 import com.slskdandroid.core.designsystem.component.asString
 import com.slskdandroid.core.designsystem.testing.SlskdTestTags
 import com.slskdandroid.core.model.UserPresence
@@ -91,18 +95,56 @@ internal fun UsersScreen(
     onChatUser: (String) -> Unit,
     onSettings: () -> Unit,
 ) {
-    // While a user is open/loading, back returns to the prompt rather than leaving the tab.
-    BackHandler(enabled = uiState !is UsersUiState.Idle) { onAction(UsersAction.Close) }
-
-    // M3 expects a scroll behaviour on app bars over scrolling content; without one the
-
-    // bar is a static block that never yields vertical space.
+    // The state of the level animating out (or that predictive back scrubs towards) is no longer
+    // in uiState, so keep the last one of each level. Plain holders, not snapshot state.
+    val lastIdle = remember { object { var value: UsersUiState.Idle = UsersUiState.Idle("") } }
+    val lastUser = remember { object { var value: UsersUiState? = null } }
+    if (uiState is UsersUiState.Idle) lastIdle.value = uiState else lastUser.value = uiState
 
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
+    // While a user is open/loading, back returns to the prompt rather than leaving the tab; the
+    // predictive back gesture scrubs that transition.
+    PredictiveBackAnimatedContent(
+        targetState = uiState.username(),
+        backTarget = if (uiState !is UsersUiState.Idle) UsersLevel(null) else null,
+        onBack = { onAction(UsersAction.Close) },
+    ) { level ->
+        val shown: UsersUiState = when {
+            level.username == null -> (uiState as? UsersUiState.Idle) ?: lastIdle.value
+            uiState.username() == level -> uiState
+            else -> lastUser.value?.takeIf { it.username() == level } ?: UsersUiState.Loading(checkNotNull(level.username))
+        }
+        UsersScaffold(shown, scrollBehavior, onAction, onBrowseUser, onChatUser, onSettings)
+    }
+}
 
+/** The in-screen level: the username prompt (null) or one user's profile (incl. loading/error). */
+private data class UsersLevel(val username: String?)
+
+private fun UsersUiState.username(): UsersLevel = when (this) {
+    is UsersUiState.Idle -> UsersLevel(null)
+    is UsersUiState.Loading -> UsersLevel(username)
+    is UsersUiState.Error -> UsersLevel(username)
+    is UsersUiState.Loaded -> UsersLevel(profile.username)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun UsersScaffold(
+    uiState: UsersUiState,
+    scrollBehavior: TopAppBarScrollBehavior,
+    onAction: (UsersAction) -> Unit,
+    onBrowseUser: (String) -> Unit,
+    onChatUser: (String) -> Unit,
+    onSettings: () -> Unit,
+) {
+    // A user's page is the container their row grew into (the peer "Info" action in Search,
+    // Downloads, Uploads); back from the tab returns along the same transform.
+    val username = uiState.username().username
+    val container = if (username != null) Modifier.containerTransform(peerTransformKey(username)) else Modifier
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = container.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = { UsersTopBar(uiState, onAction, onSettings, scrollBehavior) },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -110,7 +152,7 @@ internal fun UsersScreen(
                 is UsersUiState.Idle -> IdlePrompt(uiState.query, onAction)
 
                 is UsersUiState.Loading -> CenteredContent {
-                    CircularProgressIndicator()
+                    LoadingIndicator()
                     Text(
                         stringResource(R.string.users_loading, uiState.username),
                         style = MaterialTheme.typography.bodyLarge,

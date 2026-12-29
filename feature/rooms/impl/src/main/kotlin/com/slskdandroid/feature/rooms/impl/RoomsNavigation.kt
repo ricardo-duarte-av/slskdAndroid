@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.rooms.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.slskdandroid.feature.rooms.api.ROOMS_ROUTE
@@ -10,6 +11,8 @@ import com.slskdandroid.feature.rooms.api.ROOMS_ROUTE
  */
 fun NavGraphBuilder.roomsScreen(onUserInfo: (String) -> Unit, onSettings: () -> Unit) {
     composable(route = ROOMS_ROUTE) {
-        RoomsRoute(onUserInfo = onUserInfo, onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            RoomsRoute(onUserInfo = onUserInfo, onSettings = onSettings)
+        }
     }
 }

@@ -1,6 +1,5 @@
 package com.slskdandroid.feature.rooms.impl
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -37,6 +36,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,7 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.slskdandroid.core.designsystem.component.CenteredLoading
+import com.slskdandroid.core.designsystem.component.PredictiveBackAnimatedContent
 import com.slskdandroid.core.designsystem.component.ReadableWidth
+import com.slskdandroid.core.designsystem.component.TransformLevel
+import com.slskdandroid.core.designsystem.component.containerTransform
 import com.slskdandroid.core.designsystem.component.SettingsActionButton
 import com.slskdandroid.core.designsystem.component.asString
 import com.slskdandroid.core.designsystem.testing.SlskdTestTags
@@ -96,6 +100,23 @@ internal fun RoomsRoute(
     RoomsScreen(uiState = uiState, onAction = viewModel::onAction, onUserInfo = onUserInfo, onSettings = onSettings)
 }
 
+/** Which in-screen level is showing. [room] is set for [Kind.Room]. */
+private data class RoomsLevel(val kind: Kind, val room: String? = null) {
+    enum class Kind { List, Room, Find }
+}
+
+/** Container-transform key shared by a joined room's list row and the open room. */
+private fun roomKey(name: String) = "room-$name"
+
+/** Container-transform key shared by the "Find rooms" FAB and the find screen it grows into. */
+private const val FIND_ROOMS_KEY = "rooms-find"
+
+private fun RoomsUiState.level(): RoomsLevel = when {
+    search != null -> RoomsLevel(RoomsLevel.Kind.Find)
+    open != null -> RoomsLevel(RoomsLevel.Kind.Room, open.name)
+    else -> RoomsLevel(RoomsLevel.Kind.List)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RoomsScreen(
@@ -106,55 +127,103 @@ internal fun RoomsScreen(
 ) {
     val open = uiState.open
     val search = uiState.search
+    // The room that is animating out after it closes (uiState.open is already null by then).
+    // A plain holder, not snapshot state: it is only written here and read by the same pass.
+    val lastOpen = remember { object { var value: OpenRoom? = null } }
+    if (open != null) lastOpen.value = open
+    val lastSearch = remember { object { var value: SearchState? = null } }
+    if (search != null) lastSearch.value = search
 
-    // Back unwinds search → room → list, one level at a time.
-    BackHandler(enabled = search != null) { onAction(RoomsAction.CloseSearch) }
-    BackHandler(enabled = search == null && open != null) { onAction(RoomsAction.CloseRoom) }
-
-    // Shared across all three bar variants (list / open room / room search) so the collapse
-    // state survives switching between them.
+    // Shared across all three levels (list / open room / room search) so the collapse state
+    // survives switching between them.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            when {
-                search != null ->
-                    SimpleTopBar(stringResource(R.string.rooms_find), scrollBehavior) {
-                        onAction(RoomsAction.CloseSearch)
+    // Back unwinds search → room → list, one level at a time; each step is the reverse of the
+    // container transform that opened it (FAB → find, row → room), scrubbed by predictive back.
+    PredictiveBackAnimatedContent(
+        targetState = uiState.level(),
+        backTarget = when {
+            search != null -> if (open != null) RoomsLevel(RoomsLevel.Kind.Room, open.name) else RoomsLevel(RoomsLevel.Kind.List)
+            open != null -> RoomsLevel(RoomsLevel.Kind.List)
+            else -> null
+        },
+        onBack = {
+            if (search != null) onAction(RoomsAction.CloseSearch) else onAction(RoomsAction.CloseRoom)
+        },
+    ) { level ->
+        val shownSearch = search ?: lastSearch.value
+        val shownRoom = level.room?.let { name ->
+            open?.takeIf { it.name == name } ?: lastOpen.value?.takeIf { it.name == name }
+        }
+        when {
+            level.kind == RoomsLevel.Kind.Find && shownSearch != null ->
+                Scaffold(
+                    modifier = Modifier
+                        .containerTransform(
+                            FIND_ROOMS_KEY,
+                            shape = FloatingActionButtonDefaults.shape,
+                            level = TransformLevel.Content,
+                        )
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    topBar = {
+                        SimpleTopBar(stringResource(R.string.rooms_find), scrollBehavior) {
+                            onAction(RoomsAction.CloseSearch)
+                        }
+                    },
+                ) { padding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        SearchContent(shownSearch, onAction)
                     }
-                open != null -> RoomTopBar(open, onAction, scrollBehavior)
-                else -> TopAppBar(
-                    title = { Text(stringResource(R.string.rooms_title)) },
-                    actions = { SettingsActionButton(onSettings) },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        bottomBar = {
-            if (search == null && open != null) {
-                MessageInputBar(
-                    draft = open.draft,
-                    sending = open.sending,
-                    onDraftChange = { onAction(RoomsAction.DraftChanged(it)) },
-                    onSend = { onAction(RoomsAction.SendMessage) },
-                )
-            }
-        },
-        floatingActionButton = {
-            if (search == null && open == null) {
-                FloatingActionButton(onClick = { onAction(RoomsAction.OpenSearch) }) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.rooms_find))
                 }
-            }
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            when {
-                search != null -> SearchContent(search, onAction)
-                open != null -> RoomContent(open, onAction, onUserInfo)
-                else -> RoomList(uiState.list, onAction)
-            }
+
+            level.kind == RoomsLevel.Kind.Room && shownRoom != null ->
+                Scaffold(
+                    modifier = Modifier
+                        .containerTransform(roomKey(shownRoom.name), level = TransformLevel.Content)
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    topBar = { RoomTopBar(shownRoom, onAction, scrollBehavior) },
+                    bottomBar = {
+                        MessageInputBar(
+                            draft = shownRoom.draft,
+                            sending = shownRoom.sending,
+                            onDraftChange = { onAction(RoomsAction.DraftChanged(it)) },
+                            onSend = { onAction(RoomsAction.SendMessage) },
+                        )
+                    },
+                ) { padding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        RoomContent(shownRoom, onAction, onUserInfo)
+                    }
+                }
+
+            else ->
+                Scaffold(
+                    modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                    topBar = {
+                        TopAppBar(
+                            title = { Text(stringResource(R.string.rooms_title)) },
+                            actions = { SettingsActionButton(onSettings) },
+                            scrollBehavior = scrollBehavior,
+                        )
+                    },
+                    floatingActionButton = {
+                        // The FAB is the container that grows into the "Find rooms" screen.
+                        FloatingActionButton(
+                            onClick = { onAction(RoomsAction.OpenSearch) },
+                            modifier = Modifier.containerTransform(
+                                FIND_ROOMS_KEY,
+                                shape = FloatingActionButtonDefaults.shape,
+                                level = TransformLevel.Content,
+                            ),
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.rooms_find))
+                        }
+                    },
+                ) { padding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        RoomList(uiState.list, onAction)
+                    }
+                }
         }
     }
 
@@ -230,10 +299,7 @@ private fun RoomTopBar(
 @Composable
 private fun RoomList(list: ListState, onAction: (RoomsAction) -> Unit) {
     when (list) {
-        ListState.Loading -> CenteredContent {
-            CircularProgressIndicator()
-            Text(stringResource(R.string.rooms_loading), style = MaterialTheme.typography.bodyLarge)
-        }
+        ListState.Loading -> CenteredLoading(stringResource(R.string.rooms_loading), Modifier.fillMaxSize())
 
         is ListState.Error -> CenteredContent {
             Text(
@@ -267,6 +333,8 @@ private fun RoomList(list: ListState, onAction: (RoomsAction) -> Unit) {
 private fun RoomRow(name: String, onOpen: () -> Unit, onLeave: () -> Unit) {
     Row(
         modifier = Modifier
+            // The row is the container that grows into the open room.
+            .containerTransform(roomKey(name), level = TransformLevel.Content)
             .fillMaxWidth()
             .testTag(SlskdTestTags.ROOM_ROW)
             .clickable(onClick = onOpen, onClickLabel = stringResource(R.string.rooms_open))
@@ -304,7 +372,7 @@ private fun RoomRow(name: String, onOpen: () -> Unit, onLeave: () -> Unit) {
 @Composable
 private fun RoomContent(open: OpenRoom, onAction: (RoomsAction) -> Unit, onUserInfo: (String) -> Unit) {
     if (open.loading && open.messages.isEmpty()) {
-        CenteredContent { CircularProgressIndicator() }
+        CenteredLoading(message = null, modifier = Modifier.fillMaxSize())
         return
     }
     if (open.messages.isEmpty()) {
@@ -510,7 +578,7 @@ private fun SearchContent(search: SearchState, onAction: (RoomsAction) -> Unit) 
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
         when (val phase = search.phase) {
-            SearchPhase.Loading -> CenteredContent { CircularProgressIndicator() }
+            SearchPhase.Loading -> CenteredLoading(message = null, modifier = Modifier.fillMaxSize())
 
             is SearchPhase.Error -> CenteredContent {
                 Text(phase.message.asString(), color = MaterialTheme.colorScheme.error)

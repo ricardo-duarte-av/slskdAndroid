@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.browse.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
@@ -14,12 +15,16 @@ import com.slskdandroid.feature.browse.api.BROWSE_USER_ROUTE
  */
 fun NavGraphBuilder.browseScreen(onSettings: () -> Unit) {
     composable(route = BROWSE_ROUTE) {
-        BrowseRoute(onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            BrowseRoute(onSettings = onSettings)
+        }
     }
     composable(
         route = BROWSE_USER_ROUTE,
         arguments = listOf(navArgument(BROWSE_USER_ARG) { type = NavType.StringType }),
     ) {
-        BrowseRoute(onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            BrowseRoute(onSettings = onSettings)
+        }
     }
 }

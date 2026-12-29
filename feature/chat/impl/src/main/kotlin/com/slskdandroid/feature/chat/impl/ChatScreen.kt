@@ -2,7 +2,6 @@ package com.slskdandroid.feature.chat.impl
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -49,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +74,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.slskdandroid.core.designsystem.component.CenteredLoading
+import com.slskdandroid.core.designsystem.component.PredictiveBackAnimatedContent
 import com.slskdandroid.core.designsystem.component.ReadableWidth
+import com.slskdandroid.core.designsystem.component.TransformLevel
+import com.slskdandroid.core.designsystem.component.containerTransform
+import com.slskdandroid.core.designsystem.component.peerTransformKey
+import com.slskdandroid.core.designsystem.component.sharedElementTransition
 import com.slskdandroid.core.designsystem.component.SettingsActionButton
 import com.slskdandroid.core.designsystem.component.asString
 import com.slskdandroid.core.designsystem.testing.SlskdTestTags
@@ -91,6 +97,15 @@ internal fun ChatRoute(onSettings: () -> Unit, viewModel: ChatViewModel = hiltVi
     ChatScreen(uiState = uiState, onAction = viewModel::onAction, onSettings = onSettings)
 }
 
+/** Which in-screen level is showing: the conversation list (null) or one peer's thread. */
+private data class ChatLevel(val username: String?)
+
+/** Container-transform key shared by a conversation's list row and its open thread. */
+private fun conversationKey(username: String) = "conversation-$username"
+
+/** Shared-element key for a peer's avatar (list row ↔ thread app bar). */
+private fun avatarKey(username: String) = "chat-avatar-$username"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatScreen(
@@ -99,67 +114,120 @@ internal fun ChatScreen(
     onSettings: () -> Unit,
 ) {
     val thread = uiState.thread
-    // In a thread, system back returns to the conversation list rather than leaving the tab.
-    BackHandler(enabled = thread != null) { onAction(ChatAction.CloseConversation) }
+    // The thread that is animating out after it closes: uiState.thread is already null by then,
+    // but the exiting level still has to draw it while it shrinks back into its row.
+    // A plain holder, not snapshot state: it is only written here and read by the same pass.
+    val lastThread = remember { object { var value: ThreadState? = null } }
+    if (thread != null) lastThread.value = thread
 
+    // One behaviour shared by both levels, so the bar's collapse state survives moving between them.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            if (thread != null) {
-                TopAppBar(
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = { onAction(ChatAction.CloseConversation) }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.chat_back))
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            UserAvatar(uiState.avatars[thread.username], size = 32.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(thread.username)
-                        }
-                    },
-                )
-            } else {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.chat_title)) },
-                    actions = { SettingsActionButton(onSettings) },
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-        bottomBar = {
-            if (thread != null) {
-                MessageInputBar(
-                    draft = thread.draft,
-                    sending = thread.sending,
-                    onDraftChange = { onAction(ChatAction.DraftChanged(it)) },
-                    onSend = { onAction(ChatAction.SendDraft) },
-                )
-            }
-        },
-        floatingActionButton = {
-            if (thread == null) {
-                FloatingActionButton(onClick = { onAction(ChatAction.StartNewChat) }) {
-                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.chat_new_message))
-                }
-            }
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (thread != null) {
-                ThreadContent(thread, onAction)
-            } else {
-                ConversationList(uiState.list, uiState.avatars, onAction)
-            }
+    // List ↔ thread is a container transform: the row grows into the thread and, on back
+    // (in-app arrow, system back, or the predictive gesture, which scrubs it), shrinks back.
+    PredictiveBackAnimatedContent(
+        targetState = ChatLevel(thread?.username),
+        // In a thread, system back returns to the conversation list rather than leaving the tab.
+        backTarget = if (thread != null) ChatLevel(null) else null,
+        onBack = { onAction(ChatAction.CloseConversation) },
+    ) { level ->
+        val shownThread = level.username?.let { user ->
+            thread?.takeIf { it.username == user } ?: lastThread.value?.takeIf { it.username == user }
+        }
+        if (shownThread != null) {
+            ThreadScaffold(shownThread, uiState.avatars, scrollBehavior, onAction)
+        } else {
+            ListScaffold(uiState, scrollBehavior, onAction, onSettings)
         }
     }
 
     uiState.composer?.let { composer ->
         NewMessageDialog(composer = composer, onAction = onAction)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ListScaffold(
+    uiState: ChatUiState,
+    scrollBehavior: TopAppBarScrollBehavior,
+    onAction: (ChatAction) -> Unit,
+    onSettings: () -> Unit,
+) {
+    // Arriving from a peer's "Chat" action (Search/Downloads/Uploads/Users) opens the composer
+    // pre-addressed to them; the screen is then the container their row grew into.
+    val peer = uiState.composer?.takeIf { it.usernameLocked }?.username
+    Scaffold(
+        modifier = Modifier
+            .then(if (peer != null) Modifier.containerTransform(peerTransformKey(peer)) else Modifier)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.chat_title)) },
+                actions = { SettingsActionButton(onSettings) },
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { onAction(ChatAction.StartNewChat) }) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.chat_new_message))
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            ConversationList(uiState.list, uiState.avatars, onAction)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThreadScaffold(
+    thread: ThreadState,
+    avatars: Map<String, ByteArray>,
+    scrollBehavior: TopAppBarScrollBehavior,
+    onAction: (ChatAction) -> Unit,
+) {
+    Scaffold(
+        modifier = Modifier
+            .containerTransform(conversationKey(thread.username), level = TransformLevel.Content)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            TopAppBar(
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    IconButton(onClick = { onAction(ChatAction.CloseConversation) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.chat_back))
+                    }
+                },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UserAvatar(
+                            avatars[thread.username],
+                            size = 32.dp,
+                            modifier = Modifier.sharedElementTransition(
+                                avatarKey(thread.username),
+                                level = TransformLevel.Content,
+                            ),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(thread.username)
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            MessageInputBar(
+                draft = thread.draft,
+                sending = thread.sending,
+                onDraftChange = { onAction(ChatAction.DraftChanged(it)) },
+                onSend = { onAction(ChatAction.SendDraft) },
+            )
+        },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            ThreadContent(thread, onAction)
+        }
     }
 }
 
@@ -170,10 +238,7 @@ private fun ConversationList(
     onAction: (ChatAction) -> Unit,
 ) {
     when (list) {
-        ListState.Loading -> CenteredContent {
-            CircularProgressIndicator()
-            Text(stringResource(R.string.chat_loading), style = MaterialTheme.typography.bodyLarge)
-        }
+        ListState.Loading -> CenteredLoading(stringResource(R.string.chat_loading), Modifier.fillMaxSize())
 
         is ListState.Error -> CenteredContent {
             Text(
@@ -208,13 +273,24 @@ private fun ConversationRow(conversation: Conversation, avatar: ByteArray?, onCl
     // M3 ListItem: avatar in the leading slot, unread badge trailing. Replaces a hand-rolled
     // Row whose padding and type roles were approximations of the same spec.
     ListItem(
-        leadingContent = { UserAvatar(avatar, size = 40.dp) },
+        leadingContent = {
+            UserAvatar(
+                avatar,
+                size = 40.dp,
+                modifier = Modifier.sharedElementTransition(
+                    avatarKey(conversation.username),
+                    level = TransformLevel.Content,
+                ),
+            )
+        },
         trailingContent = {
             if (conversation.unreadCount > 0) {
                 Badge { Text(conversation.unreadCount.toString()) }
             }
         },
         modifier = Modifier
+            // The row is the container that grows into the thread.
+            .containerTransform(conversationKey(conversation.username), level = TransformLevel.Content)
             .testTag(SlskdTestTags.CONVERSATION_ROW)
             .clickable(
                 onClick = onClick,
@@ -261,7 +337,7 @@ private fun UserAvatar(bytes: ByteArray?, size: Dp, modifier: Modifier = Modifie
 @Composable
 private fun ThreadContent(thread: ThreadState, onAction: (ChatAction) -> Unit) {
     if (thread.loading) {
-        CenteredContent { CircularProgressIndicator() }
+        CenteredLoading(message = null, modifier = Modifier.fillMaxSize())
         return
     }
     if (thread.messages.isEmpty()) {

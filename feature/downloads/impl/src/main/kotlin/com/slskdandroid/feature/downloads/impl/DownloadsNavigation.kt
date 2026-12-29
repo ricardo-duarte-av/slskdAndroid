@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.downloads.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.slskdandroid.feature.downloads.api.DOWNLOADS_ROUTE
@@ -12,11 +13,13 @@ fun NavGraphBuilder.downloadsScreen(
     onSettings: () -> Unit,
 ) {
     composable(route = DOWNLOADS_ROUTE) {
-        DownloadsRoute(
-            onBrowseUser = onBrowseUser,
-            onUserInfo = onUserInfo,
-            onChatUser = onChatUser,
-            onSettings = onSettings,
-        )
+        ProvideNavAnimatedVisibilityScope(this) {
+            DownloadsRoute(
+                onBrowseUser = onBrowseUser,
+                onUserInfo = onUserInfo,
+                onChatUser = onChatUser,
+                onSettings = onSettings,
+            )
+        }
     }
 }

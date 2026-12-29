@@ -1,6 +1,5 @@
 package com.slskdandroid.feature.browse.impl
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +29,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FabPosition
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -61,7 +64,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.slskdandroid.core.designsystem.component.PredictiveBackAnimatedContent
 import com.slskdandroid.core.designsystem.component.ReadableWidth
+import com.slskdandroid.core.designsystem.component.SelectionToolbar
+import com.slskdandroid.core.designsystem.component.SelectionToolbarClearance
+import com.slskdandroid.core.designsystem.component.TransformLevel
+import com.slskdandroid.core.designsystem.component.containerTransform
+import com.slskdandroid.core.designsystem.component.peerTransformKey
 import com.slskdandroid.core.designsystem.component.SettingsActionButton
 import com.slskdandroid.core.designsystem.component.formatBytes
 import com.slskdandroid.core.designsystem.component.asString
@@ -84,30 +93,111 @@ internal fun BrowseScreen(
     onSettings: () -> Unit,
 ) {
     val phase = uiState.phase
-
-    // Back: from a file list return to the tree; while browsing a user, close that user.
-    BackHandler(enabled = phase is BrowsePhase.Files) { onAction(BrowseAction.CloseDirectory) }
-    BackHandler(enabled = phase is BrowsePhase.Tree || phase is BrowsePhase.Loading || phase is BrowsePhase.Error) {
-        onAction(BrowseAction.CloseUser)
+    // Phases that are animating out (or that predictive back scrubs towards) are no longer in
+    // uiState, so keep the last one of each level. Plain holders, not snapshot state: only
+    // written here and read by the same pass.
+    val lastUserPhase = remember { object { var value: BrowsePhase? = null } }
+    val lastFiles = remember { object { var value: BrowsePhase.Files? = null } }
+    when (phase) {
+        is BrowsePhase.Files -> lastFiles.value = phase
+        BrowsePhase.Idle -> Unit
+        else -> lastUserPhase.value = phase
     }
 
-    // One behaviour across all five phase-specific bars, so the collapse state survives moving
+    // One behaviour across all phase-specific bars, so the collapse state survives moving
     // between the tree and a folder's file list.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = { BrowseTopBar(phase, onAction, onSettings, scrollBehavior) },
-        bottomBar = {
-            if (phase is BrowsePhase.Files && uiState.selectedCount > 0) {
-                SelectionBar(
-                    count = uiState.selectedCount,
-                    sizeBytes = uiState.selectedSizeBytes,
-                    onClear = { onAction(BrowseAction.ClearSelection) },
-                    onDownload = { onAction(BrowseAction.DownloadSelected) },
-                )
-            }
+    // Back: from a file list return to the tree; while browsing a user, close that user. Each is
+    // the reverse of how it opened — the folder's tree row grows into its file list — and the
+    // predictive back gesture scrubs it.
+    PredictiveBackAnimatedContent(
+        targetState = phase.level(),
+        backTarget = when (phase) {
+            is BrowsePhase.Files -> BrowseLevel.User(phase.username)
+            is BrowsePhase.Tree, is BrowsePhase.Loading, is BrowsePhase.Error -> BrowseLevel.Idle
+            BrowsePhase.Idle -> null
         },
+        onBack = {
+            if (phase is BrowsePhase.Files) onAction(BrowseAction.CloseDirectory) else onAction(BrowseAction.CloseUser)
+        },
+    ) { level ->
+        val shown: BrowsePhase = when (level) {
+            BrowseLevel.Idle -> BrowsePhase.Idle
+            is BrowseLevel.User -> phase.takeIf { it.level() == level }
+                ?: lastUserPhase.value?.takeIf { it.level() == level }
+                ?: BrowsePhase.Loading(level.username, null)
+            is BrowseLevel.Files -> (phase as? BrowsePhase.Files)?.takeIf { it.level() == level }
+                ?: lastFiles.value?.takeIf { it.level() == level }
+                ?: phase
+        }
+        PhaseScaffold(shown, uiState, scrollBehavior, onAction, onSettings)
+    }
+}
+
+/** The in-screen levels: the username prompt, a user's tree (incl. loading/error), a folder's files. */
+private sealed interface BrowseLevel {
+    data object Idle : BrowseLevel
+    data class User(val username: String) : BrowseLevel
+    data class Files(val username: String, val directory: String) : BrowseLevel
+}
+
+private fun BrowsePhase.level(): BrowseLevel = when (this) {
+    BrowsePhase.Idle -> BrowseLevel.Idle
+    is BrowsePhase.Loading -> BrowseLevel.User(username)
+    is BrowsePhase.Error -> BrowseLevel.User(username)
+    is BrowsePhase.Tree -> BrowseLevel.User(username)
+    is BrowsePhase.Files -> BrowseLevel.Files(username, directory)
+}
+
+/** Container-transform key shared by a folder's tree row and its file list. */
+private fun folderKey(path: String) = "browse-dir-$path"
+
+private fun BrowsePhase.username(): String? = when (this) {
+    BrowsePhase.Idle -> null
+    is BrowsePhase.Loading -> username
+    is BrowsePhase.Error -> username
+    is BrowsePhase.Tree -> username
+    is BrowsePhase.Files -> username
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PhaseScaffold(
+    phase: BrowsePhase,
+    uiState: BrowseUiState,
+    scrollBehavior: TopAppBarScrollBehavior,
+    onAction: (BrowseAction) -> Unit,
+    onSettings: () -> Unit,
+) {
+    val selecting = phase is BrowsePhase.Files && uiState.selectedCount > 0
+    val container = when (phase) {
+        // A folder's file list is the container its tree row grew into.
+        is BrowsePhase.Files -> Modifier.containerTransform(folderKey(phase.directory), level = TransformLevel.Content)
+        // A user's share is the container their row grew into (peer "Browse" action elsewhere).
+        BrowsePhase.Idle -> Modifier
+        else -> Modifier.containerTransform(peerTransformKey(checkNotNull(phase.username())))
+    }
+    Scaffold(
+        modifier = container.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = { BrowseTopBar(phase, onAction, onSettings, scrollBehavior) },
+        // Multi-select actions float over the file list (Expressive floating toolbar).
+        floatingActionButton = {
+            SelectionToolbar(
+                visible = selecting,
+                summary = stringResource(
+                    R.string.browse_selection_summary,
+                    pluralStringResource(R.plurals.browse_selected_files, uiState.selectedCount, uiState.selectedCount),
+                    formatBytes(uiState.selectedSizeBytes),
+                ),
+                clearLabel = stringResource(R.string.browse_clear),
+                onClear = { onAction(BrowseAction.ClearSelection) },
+                primaryIcon = Icons.Filled.Download,
+                primaryLabel = stringResource(R.string.browse_download_selected),
+                onPrimary = { onAction(BrowseAction.DownloadSelected) },
+            )
+        },
+        floatingActionButtonPosition = FabPosition.Center,
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (phase) {
@@ -116,13 +206,13 @@ internal fun BrowseScreen(
                 is BrowsePhase.Loading -> CenteredContent {
                     val percent = phase.percent
                     if (percent == null) {
-                        CircularProgressIndicator()
+                        LoadingIndicator()
                         Text(
                             stringResource(R.string.browse_loading, phase.username),
                             style = MaterialTheme.typography.bodyLarge,
                         )
                     } else {
-                        CircularProgressIndicator(progress = { percent / 100f })
+                        LoadingIndicator(progress = { percent / 100f })
                         Text(
                             stringResource(R.string.browse_loading_percent, phase.username, percent),
                             style = MaterialTheme.typography.bodyLarge,
@@ -154,7 +244,7 @@ internal fun BrowseScreen(
                     FilterField(phase.filter, stringResource(R.string.browse_filter_files)) {
                         onAction(BrowseAction.SetFileFilter(it))
                     }
-                    FileList(phase, onAction)
+                    FileList(phase, selecting, onAction)
                 }
             }
         }
@@ -271,8 +361,17 @@ private fun TreeNodeRow(
     onAction: (BrowseAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // A folder that opens a file list is the container that grows into it.
+    val opensFiles = row.exactPath != null && row.fileCount > 0
     Row(
         modifier = modifier
+            .then(
+                if (opensFiles) {
+                    Modifier.containerTransform(folderKey(checkNotNull(row.exactPath)), level = TransformLevel.Content)
+                } else {
+                    Modifier
+                },
+            )
             .fillMaxWidth()
             .testTag(SlskdTestTags.BROWSE_TREE_ROW)
             .clickable {
@@ -331,11 +430,11 @@ private fun TreeNodeRow(
 }
 
 @Composable
-private fun FileList(phase: BrowsePhase.Files, onAction: (BrowseAction) -> Unit) {
+private fun FileList(phase: BrowsePhase.Files, selecting: Boolean, onAction: (BrowseAction) -> Unit) {
     ReadableWidth {
     LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = if (selecting) SelectionToolbarClearance else 16.dp),
         ) {
             item(key = "path-header") {
                 Row(
@@ -428,34 +527,6 @@ private fun FileRow(shown: ShownFile, onAction: (BrowseAction) -> Unit) {
             enabled = !file.isLocked,
         ) {
             Icon(Icons.Filled.Download, contentDescription = stringResource(R.string.browse_download))
-        }
-    }
-}
-
-@Composable
-private fun SelectionBar(
-    count: Int,
-    sizeBytes: Long,
-    onClear: () -> Unit,
-    onDownload: () -> Unit,
-) {
-    Surface(tonalElevation = 3.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                stringResource(
-                    R.string.browse_selection_summary,
-                    pluralStringResource(R.plurals.browse_selected_files, count, count),
-                    formatBytes(sizeBytes),
-                ),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onClear) { Text(stringResource(R.string.browse_clear)) }
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = onDownload) { Text(stringResource(R.string.browse_download_selected)) }
         }
     }
 }

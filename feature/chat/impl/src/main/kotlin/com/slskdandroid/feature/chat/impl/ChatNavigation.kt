@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.chat.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
@@ -15,12 +16,16 @@ import com.slskdandroid.feature.chat.api.CHAT_USER_ROUTE
  */
 fun NavGraphBuilder.chatScreen(onSettings: () -> Unit) {
     composable(route = CHAT_ROUTE) {
-        ChatRoute(onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            ChatRoute(onSettings = onSettings)
+        }
     }
     composable(
         route = CHAT_USER_ROUTE,
         arguments = listOf(navArgument(CHAT_USER_ARG) { type = NavType.StringType }),
     ) {
-        ChatRoute(onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            ChatRoute(onSettings = onSettings)
+        }
     }
 }

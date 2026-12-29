@@ -14,4 +14,6 @@ dependencies {
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)
     api(libs.androidx.compose.ui.tooling.preview)
+    // PredictiveBackHandler, for PredictiveBackAnimatedContent.
+    implementation(libs.androidx.activity.compose)
 }

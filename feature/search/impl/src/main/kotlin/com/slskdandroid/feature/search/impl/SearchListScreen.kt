@@ -43,6 +43,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.slskdandroid.core.designsystem.component.ReadableWidth
 import com.slskdandroid.core.designsystem.component.SettingsActionButton
 import com.slskdandroid.core.designsystem.component.asString
+import com.slskdandroid.core.designsystem.component.containerTransform
+import com.slskdandroid.core.designsystem.component.sharedElementTransition
 import com.slskdandroid.core.designsystem.testing.SlskdTestTags
 import com.slskdandroid.core.model.Search
 
@@ -145,6 +147,12 @@ internal fun SearchListScreen(
     }
 }
 
+/** Container-transform key shared by a search's list row and its results screen. */
+internal fun searchTransformKey(searchId: String): String = "search-$searchId"
+
+/** Shared-element key for a search's query text (list row title ↔ results app-bar title). */
+internal fun searchTitleKey(searchId: String): String = "search-title-$searchId"
+
 @Composable
 private fun SearchRow(
     search: Search,
@@ -153,6 +161,8 @@ private fun SearchRow(
 ) {
     Row(
         modifier = Modifier
+            // The row is the container that grows into the results screen (and back, on back).
+            .containerTransform(searchTransformKey(search.id))
             .fillMaxWidth()
             // Content-arrival signal for the ScreenshotTest: the "Search" title renders instantly,
             // so only a row proves the searches actually loaded.
@@ -168,6 +178,7 @@ private fun SearchRow(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.sharedElementTransition(searchTitleKey(search.id)),
             )
             Text(
                 statusLabel(search),

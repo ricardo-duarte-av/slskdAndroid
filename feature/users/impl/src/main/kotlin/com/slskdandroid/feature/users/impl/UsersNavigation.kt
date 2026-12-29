@@ -1,5 +1,6 @@
 package com.slskdandroid.feature.users.impl
 
+import com.slskdandroid.core.designsystem.component.ProvideNavAnimatedVisibilityScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
@@ -19,12 +20,16 @@ fun NavGraphBuilder.usersScreen(
     onSettings: () -> Unit,
 ) {
     composable(route = USERS_ROUTE) {
-        UsersRoute(onBrowseUser = onBrowseUser, onChatUser = onChatUser, onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            UsersRoute(onBrowseUser = onBrowseUser, onChatUser = onChatUser, onSettings = onSettings)
+        }
     }
     composable(
         route = USERS_USER_ROUTE,
         arguments = listOf(navArgument(USERS_USER_ARG) { type = NavType.StringType }),
     ) {
-        UsersRoute(onBrowseUser = onBrowseUser, onChatUser = onChatUser, onSettings = onSettings)
+        ProvideNavAnimatedVisibilityScope(this) {
+            UsersRoute(onBrowseUser = onBrowseUser, onChatUser = onChatUser, onSettings = onSettings)
+        }
     }
 }

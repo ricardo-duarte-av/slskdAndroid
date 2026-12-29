@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.slskdandroid.core.designsystem.component.SETTINGS_TRANSFORM_KEY
+import com.slskdandroid.core.designsystem.component.containerTransform
 import com.slskdandroid.core.model.CardTintStyle
 import com.slskdandroid.core.model.NotificationSettings
 
@@ -64,7 +66,10 @@ internal fun SettingsScreen(
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        // Grows out of (and on back, shrinks into) the gear button that opened it.
+        modifier = Modifier
+            .containerTransform(SETTINGS_TRANSFORM_KEY)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 navigationIcon = {
